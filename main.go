@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
@@ -27,17 +29,23 @@ func main() {
 		log.Fatalf("Failed to run migrations: %v", err)
 	}
 
-	// Define routes
-	http.HandleFunc("/health", 
+	// Start collecting database metrics every 15 seconds
+	database.StartMetricsCollection(15 * time.Second)
+
+	// Define routes for main API
+	http.HandleFunc("/health",
 		middleware.Logger(middleware.EnableCORS(handlers.HealthCheck)))
-	
-	http.HandleFunc("/books", 
-		middleware.Logger(middleware.EnableCORS(bookRouter)))
-	
-	http.HandleFunc("/books/", 
+
+	http.HandleFunc("/books",
 		middleware.Logger(middleware.EnableCORS(bookRouter)))
 
-	// Start server in a goroutine
+	http.HandleFunc("/books/",
+		middleware.Logger(middleware.EnableCORS(bookRouter)))
+
+	// Add metrics endpoint
+	http.Handle("/metrics", promhttp.Handler())
+
+	// Start main API server
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -51,9 +59,10 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("Server starting on port %s...", port)
+		log.Printf("API server starting on port %s...", port)
+		log.Printf("Metrics available at http://localhost:%s/metrics", port)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server failed to start: %v", err)
+			log.Fatalf("API server failed to start: %v", err)
 		}
 	}()
 
@@ -70,7 +79,7 @@ func bookRouter(w http.ResponseWriter, r *http.Request) {
 	// Check if path has an ID
 	path := strings.TrimPrefix(r.URL.Path, "/books")
 	hasID := path != "" && path != "/"
-	
+
 	switch r.Method {
 	case http.MethodGet:
 		if hasID {
